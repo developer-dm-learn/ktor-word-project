@@ -1,0 +1,265 @@
+<!DOCTYPE html>
+<html lang="uk">
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>СЛОВО — Вгадай слово</title>
+    <link href="https://fonts.googleapis.com/css2?family=Unbounded:wght@400;700;900&family=Inter:wght@300;400;500&display=swap" rel="stylesheet" />
+    <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+
+<div id="toast"></div>
+
+<header>
+    <div class="logo">СЛО<span>ВО</span></div>
+    <div class="attempt-counter" id="attempt-label">Спроба 1 / 6</div>
+</header>
+
+<div class="hint-bar">
+    <span>■</span> правильно &nbsp;
+    <span class="y">■</span> є, але не тут &nbsp;
+    <span class="n">■</span> немає
+</div>
+
+<div id="grid"></div>
+<div id="keyboard"></div>
+
+<div id="modal-overlay">
+    <div class="modal">
+        <div class="modal-emoji" id="modal-emoji">🎉</div>
+        <div class="modal-title" id="modal-title">Браво!</div>
+        <div class="modal-sub" id="modal-sub">Ти вгадав за 3 спроби</div>
+        <div class="modal-word" id="modal-word"></div>
+        <button class="btn-play" id="btn-new">Нова гра →</button>
+    </div>
+</div>
+
+<script>
+    // ── WORDS ──────────────────────────────────────────────
+    const WORDS = [
+        'ПРИВІТ','СЛОВО','МІСТО','СОНЦЕ','ЗЕМЛЯ','ВОГОНЬ','ВІТЕР','ЗІРКА',
+        'ЛІЖКО','КІШКА','ГРОШІ','КНИГА','ПІСНЯ','МОРЕ','ПАРК','ХЛІБ',
+        'РИБА','ШКОЛА','ЛІТО','ЗИМА','ОСІНЬ','ВЕСНА','ТРАВА','ГОРА',
+        'НЕБО','ПОВІТ','РАНОК','ВЕЧІР','НІЖКА','ЛИСКА','ВОВНА','ЖОВТИЙ',
+        'РИБАК','ЗАМОК','ВІКНО','ДВЕРІ','СТІНА','ПІДЛОГА','ДЕРЕВО','ЯБЛУКО',
+    ].filter(w => w.length === 5);
+
+    // ── STATE ──────────────────────────────────────────────
+    let secret = '', currentRow = 0, currentCol = 0;
+    let board = [], locked = false;
+
+    function pickWord() {
+        return WORDS[Math.floor(Math.random() * WORDS.length)];
+    }
+
+    // ── BUILD UI ───────────────────────────────────────────
+    const grid = document.getElementById('grid');
+    const keyboardEl = document.getElementById('keyboard');
+
+    const ROWS = [
+        ['Й','Ц','У','К','Е','Н','Г','Ш','Щ','З','Х'],
+        ['Ф','І','В','А','П','Р','О','Л','Д','Ж','Є'],
+        ['ENTER','Я','Ч','С','М','И','Т','Ь','Б','Ю','⌫'],
+    ];
+
+    function buildGrid() {
+        grid.innerHTML = '';
+        board = [];
+        for (let r = 0; r < 6; r++) {
+            const row = document.createElement('div');
+            row.className = 'row';
+            const rowCells = [];
+            for (let c = 0; c < 5; c++) {
+                const cell = document.createElement('div');
+                cell.className = 'cell';
+                row.appendChild(cell);
+                rowCells.push(cell);
+            }
+            grid.appendChild(row);
+            board.push(rowCells);
+        }
+    }
+
+    function buildKeyboard() {
+        keyboardEl.innerHTML = '';
+        ROWS.forEach(row => {
+            const div = document.createElement('div');
+            div.className = 'kb-row';
+            row.forEach(k => {
+                const btn = document.createElement('button');
+                btn.className = 'key' + (k === 'ENTER' || k === '⌫' ? ' wide' : '');
+                btn.textContent = k;
+                btn.dataset.key = k;
+                btn.addEventListener('click', () => handleKey(k));
+                div.appendChild(btn);
+            });
+            keyboardEl.appendChild(div);
+        });
+    }
+
+    // ── GAME LOGIC ─────────────────────────────────────────
+    function initGame() {
+        secret = pickWord();
+        currentRow = 0; currentCol = 0; locked = false;
+        buildGrid();
+        buildKeyboard();
+        updateAttemptLabel();
+    }
+
+    function handleKey(key) {
+        if (locked) return;
+        if (key === '⌫' || key === 'Backspace') {
+            deleteLetter(); return;
+        }
+        if (key === 'ENTER' || key === 'Enter') {
+            submitGuess(); return;
+        }
+        const letter = key.toUpperCase();
+        if (/^[А-ЯІЄЇа-яієї]$/.test(letter)) addLetter(letter);
+    }
+
+    function addLetter(l) {
+        if (currentCol >= 5) return;
+        const cell = board[currentRow][currentCol];
+        cell.textContent = l;
+        cell.classList.add('filled');
+        cell.classList.remove('pop');
+        void cell.offsetWidth;
+        cell.classList.add('pop');
+        currentCol++;
+    }
+
+    function deleteLetter() {
+        if (currentCol <= 0) return;
+        currentCol--;
+        const cell = board[currentRow][currentCol];
+        cell.textContent = '';
+        cell.classList.remove('filled');
+    }
+
+    function submitGuess() {
+        if (currentCol < 5) {
+            shakeRow(currentRow);
+            showToast('Введи 5 літер!');
+            return;
+        }
+        const guess = board[currentRow].map(c => c.textContent).join('');
+        const result = evaluate(guess);
+        revealRow(currentRow, result, () => {
+            updateKeyboard(guess, result);
+            if (guess === secret) {
+                locked = true;
+                setTimeout(() => showModal(true), 300);
+                return;
+            }
+            currentRow++;
+            currentCol = 0;
+            updateAttemptLabel();
+            if (currentRow >= 6) {
+                locked = true;
+                setTimeout(() => showModal(false), 300);
+            }
+        });
+    }
+
+    function evaluate(guess) {
+        const result = Array(5).fill('absent');
+        const secretArr = secret.split('');
+        const guessArr  = guess.split('');
+        // correct pass
+        guessArr.forEach((l, i) => {
+            if (l === secretArr[i]) { result[i] = 'correct'; secretArr[i] = null; guessArr[i] = null; }
+        });
+        // present pass
+        guessArr.forEach((l, i) => {
+            if (!l) return;
+            const idx = secretArr.indexOf(l);
+            if (idx !== -1) { result[i] = 'present'; secretArr[idx] = null; }
+        });
+        return result;
+    }
+
+    function revealRow(row, result, cb) {
+        const delay = 80;
+        result.forEach((state, i) => {
+            setTimeout(() => {
+                const cell = board[row][i];
+                cell.classList.add('flip', state);
+                if (i === 4 && cb) setTimeout(cb, 350);
+            }, i * delay);
+        });
+    }
+
+    function updateKeyboard(guess, result) {
+        const priority = { correct: 3, present: 2, absent: 1 };
+        guess.split('').forEach((l, i) => {
+            const btn = keyboardEl.querySelector(`[data-key="${l}"]`);
+            if (!btn) return;
+            const cur = btn.dataset.state || '';
+            const newState = result[i];
+            if ((priority[newState] || 0) > (priority[cur] || 0)) {
+                btn.classList.remove('correct','present','absent');
+                btn.classList.add(newState);
+                btn.dataset.state = newState;
+            }
+        });
+    }
+
+    function shakeRow(row) {
+        board[row].forEach(cell => {
+            cell.classList.remove('shake');
+            void cell.offsetWidth;
+            cell.classList.add('shake');
+        });
+    }
+
+    function updateAttemptLabel() {
+        document.getElementById('attempt-label').textContent =
+            `Спроба ${currentRow + 1} / 6`;
+    }
+
+    // ── TOAST ──────────────────────────────────────────────
+    let toastTimer;
+    function showToast(msg) {
+        const t = document.getElementById('toast');
+        t.textContent = msg;
+        t.classList.add('show');
+        clearTimeout(toastTimer);
+        toastTimer = setTimeout(() => t.classList.remove('show'), 1800);
+    }
+
+    // ── MODAL ──────────────────────────────────────────────
+    function showModal(won) {
+        const overlay = document.getElementById('modal-overlay');
+        document.getElementById('modal-emoji').textContent = won ? '🎉' : '😔';
+        document.getElementById('modal-title').textContent = won ? 'Чудово!' : 'Наступного разу!';
+        document.getElementById('modal-sub').textContent = won
+            ? `Вгадав за ${currentRow} ${pluralSpro(currentRow)}!`
+            : 'Слово було:';
+        document.getElementById('modal-word').textContent = won ? '' : secret;
+        overlay.classList.add('visible');
+    }
+
+    function pluralSpro(n) {
+        if (n === 1) return 'спробу';
+        if (n < 5)  return 'спроби';
+        return 'спроб';
+    }
+
+    document.getElementById('btn-new').addEventListener('click', () => {
+        document.getElementById('modal-overlay').classList.remove('visible');
+        initGame();
+    });
+
+    // ── KEYBOARD EVENTS ────────────────────────────────────
+    document.addEventListener('keydown', e => {
+        if (e.ctrlKey || e.altKey || e.metaKey) return;
+        handleKey(e.key);
+    });
+
+    // ── INIT ───────────────────────────────────────────────
+    initGame();
+</script>
+</body>
+</html>
